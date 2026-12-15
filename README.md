@@ -8,7 +8,7 @@
 
 - **Backend:** FastAPI + SQLite (стандартный `sqlite3`, без ORM)
 - **Frontend:** React (Vite) + Tailwind CSS v4 + axios
-- **AI-генерация:** DeepSeek (через proxyapi.ru) с fallback на OpenTDB
+- **AI-генерация:** DeepSeek (через proxyapi.ru)
 
 Роли упрощены под тестовое задание:
 
