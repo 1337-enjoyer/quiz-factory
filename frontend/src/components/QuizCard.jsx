@@ -1,4 +1,4 @@
-import { difficultyMeta, pluralRu } from '../utils'
+import { difficultyMeta, formatWeight, pluralRu } from '../utils'
 
 /**
  * Карточка викторины в каталоге.
@@ -14,6 +14,9 @@ export default function QuizCard({ quiz, onStart }) {
           className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ${meta.badge}`}
         >
           {meta.label}
+        </span>
+        <span className="inline-flex items-center rounded-full bg-slate-500/15 px-2.5 py-0.5 text-xs font-medium text-slate-300 ring-1 ring-slate-500/30">
+          Вес {formatWeight(quiz.weight)}
         </span>
         {quiz.recommended && (
           <span className="inline-flex items-center rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-300 ring-1 ring-indigo-500/30">

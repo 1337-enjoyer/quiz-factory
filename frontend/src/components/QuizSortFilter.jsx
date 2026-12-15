@@ -1,7 +1,7 @@
 // Переключатель порядка отображения викторин в каталоге.
 const OPTIONS = [
-  { value: 'easy_to_hard', label: 'Лёгкие → сложные' },
-  { value: 'hard_to_easy', label: 'Сложные → лёгкие' },
+  { value: 'easy_to_hard', label: 'Вес ↑ (лёгкие → сложные)' },
+  { value: 'hard_to_easy', label: 'Вес ↓ (сложные → лёгкие)' },
   { value: 'level_first', label: 'Под мой уровень' },
 ]
 

@@ -36,6 +36,7 @@ def admin_generate(payload: GenerateRequest) -> dict:
         difficulty=result["difficulty"],
         title=result["title"],
         questions=questions,
+        weight=result.get("weight"),
     )
 
     return {
@@ -43,6 +44,7 @@ def admin_generate(payload: GenerateRequest) -> dict:
         "topic": result["topic"],
         "difficulty": result["difficulty"],
         "title": result["title"],
+        "weight": round(float(result.get("weight", models.DEFAULT_WEIGHT)), 2),
         "count": len(questions),
         "source": result["source"],
     }

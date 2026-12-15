@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchQuiz, submitQuiz } from '../api'
+import { formatWeight } from '../utils'
 
 /** Экран результата после завершения викторины. */
 function ResultView({ result, quiz, onRestart, onExit }) {
@@ -9,6 +10,15 @@ function ResultView({ result, quiz, onRestart, onExit }) {
     ? 'text-emerald-400'
     : dropped
       ? 'text-rose-400'
+      : 'text-slate-200'
+
+  // Рост веса = викторина стала сложнее, падение = проще.
+  const weightUp = result.new_weight > result.old_weight
+  const weightDown = result.new_weight < result.old_weight
+  const weightColor = weightUp
+    ? 'text-rose-400'
+    : weightDown
+      ? 'text-emerald-400'
       : 'text-slate-200'
 
   const review = result.review ?? []
@@ -36,6 +46,26 @@ function ResultView({ result, quiz, onRestart, onExit }) {
         <p className="mt-1 text-xs text-slate-500">
           correct_rate = {Math.round(result.correct_rate * 100)}%
         </p>
+
+        <div className="mt-5 border-t border-white/10 pt-4">
+          <p className="text-xs uppercase tracking-wide text-slate-500">
+            Вес сложности викторины
+          </p>
+          <div className="mt-1 flex items-center justify-center gap-3 text-lg">
+            <span className="text-slate-400">
+              {formatWeight(result.old_weight)}
+            </span>
+            <span className="text-slate-500" aria-hidden="true">
+              →
+            </span>
+            <span className={`font-bold ${weightColor}`}>
+              {formatWeight(result.new_weight)}
+            </span>
+          </div>
+          <p className={`mt-1 text-sm ${weightColor}`}>
+            {result.weight_changes}
+          </p>
+        </div>
       </div>
 
       {incorrect.length > 0 && (
@@ -268,7 +298,9 @@ export default function QuizPlayer({ quizId, onExit, onFinished }) {
       </div>
 
       <h2 className="text-xl font-semibold text-white">{quiz.title}</h2>
-      <p className="mb-4 text-sm text-slate-400">{quiz.topic}</p>
+      <p className="mb-4 text-sm text-slate-400">
+        {quiz.topic} · вес сложности {formatWeight(quiz.weight)}
+      </p>
 
       <div className="mb-6 h-2 w-full overflow-hidden rounded-full bg-slate-700/60">
         <div

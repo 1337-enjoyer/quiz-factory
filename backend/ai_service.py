@@ -14,6 +14,13 @@ import re
 import httpx
 from dotenv import load_dotenv
 
+from models.db import (
+    WEIGHT_MAX,
+    WEIGHT_MIN,
+    clamp_weight,
+    difficulty_to_weight,
+)
+
 load_dotenv()
 
 API_TOKEN = os.getenv("API_TOKEN", "").strip()
@@ -64,6 +71,7 @@ def generate_quiz(
         "topic": topic,
         "difficulty": difficulty,
         "title": title,
+        "weight": difficulty_to_weight(difficulty),
         "source": source,
         "questions": questions,
     }
@@ -88,7 +96,10 @@ def _build_messages(topic: str, difficulty: str, count: int) -> list[dict]:
         '"question" — текст вопроса (строка),\n'
         '"options" — массив из 4 вариантов ответа (строки),\n'
         '"correct" — индекс правильного варианта (0..3),\n'
-        '"explanation" — краткое пояснение правильного ответа (строка).\n'
+        '"explanation" — краткое пояснение правильного ответа (строка),\n'
+        f'"weight" — числовой вес сложности вопроса от {WEIGHT_MIN:g} '
+        f"до {WEIGHT_MAX:g} (1 — очень лёгкий, 5 — очень сложный), "
+        f"согласованный с общей сложностью {difficulty}.\n"
         "Вопросы не должны повторяться."
     )
     return [
@@ -124,12 +135,12 @@ def _generate_with_deepseek(
         response.raise_for_status()
         data = response.json()
         content = data["choices"][0]["message"]["content"]
-        return _parse_questions(content, count)
+        return _parse_questions(content, count, difficulty)
     except (httpx.HTTPError, KeyError, ValueError, TypeError):
         return []
 
 
-def _parse_questions(text: str, count: int) -> list[dict]:
+def _parse_questions(text: str, count: int, difficulty: str) -> list[dict]:
     """Извлекает JSON-массив вопросов из ответа модели."""
     if not text:
         return []
@@ -153,11 +164,14 @@ def _parse_questions(text: str, count: int) -> list[dict]:
     if not isinstance(raw, list):
         return []
 
-    return _normalize_questions(raw, count)
+    return _normalize_questions(raw, count, difficulty)
 
 
-def _normalize_questions(raw: list, count: int) -> list[dict]:
+def _normalize_questions(
+    raw: list, count: int, difficulty: str
+) -> list[dict]:
     """Валидирует и нормализует список вопросов."""
+    fallback_weight = difficulty_to_weight(difficulty)
     result: list[dict] = []
     for item in raw:
         if not isinstance(item, dict):
@@ -175,12 +189,19 @@ def _normalize_questions(raw: list, count: int) -> list[dict]:
             correct = 0
         if correct < 0 or correct >= len(options):
             correct = 0
+        try:
+            weight = clamp_weight(
+                float(item.get("weight", fallback_weight))
+            )
+        except (TypeError, ValueError):
+            weight = fallback_weight
         result.append(
             {
                 "question": question,
                 "options": options,
                 "correct": correct,
                 "explanation": str(item.get("explanation", "")).strip(),
+                "weight": weight,
             }
         )
         if len(result) >= count:
@@ -194,7 +215,7 @@ def _generate_with_opentdb(
     topic: str, difficulty: str, count: int
 ) -> list[dict]:
     """Резервная генерация через OpenTDB. Ошибки гасятся в пустой список."""
-    params = {"amount": count, "type": "multiple"}
+    params: dict[str, str | int] = {"amount": count, "type": "multiple"}
     if difficulty in DIFFICULTIES:
         params["difficulty"] = difficulty
 
@@ -228,12 +249,16 @@ def _generate_with_opentdb(
         random.shuffle(options)
         correct = options.index(correct_answer)
 
+        item_difficulty = str(item.get("difficulty", "")).strip().lower()
+        weight = difficulty_to_weight(item_difficulty or difficulty)
+
         questions.append(
             {
                 "question": question,
                 "options": options,
                 "correct": correct,
                 "explanation": f"Правильный ответ: {correct_answer}",
+                "weight": weight,
             }
         )
         if len(questions) >= count:

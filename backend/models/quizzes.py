@@ -2,7 +2,13 @@
 
 import json
 
-from .db import _now, get_connection
+from .db import (
+    _now,
+    clamp_weight,
+    difficulty_to_weight,
+    get_connection,
+    weight_to_difficulty,
+)
 
 
 def create_quiz(
@@ -11,30 +17,46 @@ def create_quiz(
     title: str,
     questions: list[dict],
     created_by: str = "admin",
+    weight: float | None = None,
 ) -> int:
     """Создаёт викторину с вопросами и возвращает её id.
 
     ``questions`` — список словарей вида
     ``{"question": str, "options": list[str], "correct": int,
-    "explanation": str}``.
+    "explanation": str, "weight": float}`` (поле ``weight`` опционально).
+
+    ``weight`` — стартовый вес сложности викторины. Если не задан,
+    вычисляется по метке ``difficulty`` (easy → 1, medium → 3, hard → 5).
     """
+    quiz_weight = clamp_weight(
+        weight if weight is not None else difficulty_to_weight(difficulty)
+    )
+    default_question_weight = difficulty_to_weight(difficulty)
+
     conn = get_connection()
     try:
         cursor = conn.execute(
             """
             INSERT INTO quizzes
-                (topic, difficulty, title, created_by, created_at)
-            VALUES (?, ?, ?, ?, ?)
+                (topic, difficulty, title, weight, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (topic, difficulty, title, created_by, _now()),
+            (topic, difficulty, title, quiz_weight, created_by, _now()),
         )
         quiz_id = cursor.lastrowid or 0
         for q in questions:
+            try:
+                question_weight = clamp_weight(
+                    q.get("weight", default_question_weight)
+                )
+            except (TypeError, ValueError):
+                question_weight = default_question_weight
             conn.execute(
                 """
                 INSERT INTO questions
-                    (quiz_id, question, options, correct, explanation)
-                VALUES (?, ?, ?, ?, ?)
+                    (quiz_id, question, options, correct, explanation,
+                     weight)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
                     quiz_id,
@@ -42,6 +64,7 @@ def create_quiz(
                     json.dumps(q["options"], ensure_ascii=False),
                     int(q["correct"]),
                     q.get("explanation", ""),
+                    question_weight,
                 ),
             )
         conn.commit()
@@ -61,8 +84,8 @@ def get_quizzes() -> list[dict]:
     try:
         rows = conn.execute(
             """
-            SELECT q.id, q.topic, q.difficulty, q.title, q.created_by,
-                   q.created_at,
+            SELECT q.id, q.topic, q.difficulty, q.title, q.weight,
+                   q.created_by, q.created_at,
                    COUNT(DISTINCT qu.id) AS question_count,
                    COUNT(DISTINCT r.id)  AS plays
             FROM quizzes q
@@ -82,7 +105,8 @@ def get_quiz(quiz_id: int) -> dict | None:
     conn = get_connection()
     try:
         row = conn.execute(
-            "SELECT id, topic, difficulty, title, created_by, created_at "
+            "SELECT id, topic, difficulty, title, weight, created_by, "
+            "created_at "
             "FROM quizzes WHERE id = ?",
             (quiz_id,),
         ).fetchone()
@@ -100,7 +124,7 @@ def get_questions(quiz_id: int, include_answers: bool = False) -> list[dict]:
     conn = get_connection()
     try:
         rows = conn.execute(
-            "SELECT id, question, options, correct, explanation "
+            "SELECT id, question, options, correct, explanation, weight "
             "FROM questions WHERE quiz_id = ? ORDER BY id",
             (quiz_id,),
         ).fetchall()
@@ -113,6 +137,7 @@ def get_questions(quiz_id: int, include_answers: bool = False) -> list[dict]:
             "id": row["id"],
             "question": row["question"],
             "options": json.loads(row["options"]),
+            "weight": row["weight"],
         }
         if include_answers:
             item["correct"] = row["correct"]
@@ -135,5 +160,60 @@ def save_result(quiz_id: int, user_id: int, total: int, correct: int) -> int:
         )
         conn.commit()
         return cursor.lastrowid or 0
+    finally:
+        conn.close()
+
+
+def update_quiz_weight(
+    quiz_id: int, new_weight: float, reason: str
+) -> tuple[float, float] | None:
+    """Меняет вес сложности викторины и пишет запись в журнал весов.
+
+    Возвращает ``(old_weight, new_weight)`` или ``None``, если викторины
+    нет. Метка ``difficulty`` синхронизируется с новым весом, чтобы
+    каталог отображал актуальную сложность.
+    """
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT weight FROM quizzes WHERE id = ?", (quiz_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        old_weight = float(row["weight"])
+        clamped = clamp_weight(new_weight)
+        conn.execute(
+            "UPDATE quizzes SET weight = ?, difficulty = ? WHERE id = ?",
+            (clamped, weight_to_difficulty(clamped), quiz_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO quiz_weight_log
+                (quiz_id, old_weight, new_weight, reason, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (quiz_id, old_weight, clamped, reason, _now()),
+        )
+        conn.commit()
+        return old_weight, clamped
+    finally:
+        conn.close()
+
+
+def get_weight_log(quiz_id: int, limit: int = 5) -> list[dict]:
+    """Последние ``limit`` изменений веса викторины (сначала новые)."""
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, quiz_id, old_weight, new_weight, reason, created_at
+            FROM quiz_weight_log
+            WHERE quiz_id = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (quiz_id, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
     finally:
         conn.close()

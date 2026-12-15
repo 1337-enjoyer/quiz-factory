@@ -30,6 +30,16 @@ export function difficultyMeta(difficulty) {
 }
 
 /**
+ * Вес сложности в виде строки с одним знаком после запятой.
+ * @param {number} weight
+ */
+export function formatWeight(weight) {
+  const value = Number(weight)
+  if (!Number.isFinite(value)) return '—'
+  return value.toFixed(1)
+}
+
+/**
  * Русское склонение по числу.
  * @param {number} n
  * @param {[string, string, string]} forms — [1, 2-4, 5+]
