@@ -268,15 +268,23 @@ def create_quiz(
 
 
 def get_quizzes() -> list[dict]:
-    """Все викторины с количеством вопросов (сырые данные из БД)."""
+    """Все викторины с количеством вопросов и числом прохождений.
+
+    ``plays`` — количество записей в ``quiz_results`` для викторины, т.е.
+    мера популярности. ``COUNT(DISTINCT ...)`` защищает от дублирования
+    строк из-за двух LEFT JOIN.
+    """
     conn = get_connection()
     try:
         rows = conn.execute(
             """
             SELECT q.id, q.topic, q.difficulty, q.title, q.created_by,
-                   q.created_at, COUNT(qu.id) AS question_count
+                   q.created_at,
+                   COUNT(DISTINCT qu.id) AS question_count,
+                   COUNT(DISTINCT r.id)  AS plays
             FROM quizzes q
             LEFT JOIN questions qu ON qu.quiz_id = q.id
+            LEFT JOIN quiz_results r ON r.quiz_id = q.id
             GROUP BY q.id
             ORDER BY q.created_at DESC, q.id DESC
             """

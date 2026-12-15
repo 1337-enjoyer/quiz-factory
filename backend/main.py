@@ -22,6 +22,15 @@ CORS_ORIGIN = os.getenv("CORS_ORIGIN", "http://localhost:5173")
 ADMIN_MODE = os.getenv("ADMIN_MODE", "false").strip().lower() == "true"
 USER_ID = models.DEFAULT_USER_ID
 
+# Порядок сложностей для сортировки каталога (от лёгких к сложным).
+DIFFICULTY_ORDER = {"easy": 0, "medium": 1, "hard": 2}
+
+# Режимы сортировки каталога викторин.
+SORT_EASY_TO_HARD = "easy_to_hard"
+SORT_HARD_TO_EASY = "hard_to_easy"
+SORT_LEVEL_FIRST = "level_first"
+SORT_OPTIONS = {SORT_EASY_TO_HARD, SORT_HARD_TO_EASY, SORT_LEVEL_FIRST}
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -92,12 +101,30 @@ def health() -> dict:
 # --- Викторины ---------------------------------------------------------------
 
 @app.get("/api/quizzes")
-def list_quizzes() -> list[dict]:
-    """Список викторин с сортировкой под уровень пользователя.
+def list_quizzes(
+    limit: int | None = None,
+    offset: int = 0,
+    sort: str = SORT_EASY_TO_HARD,
+) -> list[dict]:
+    """Список викторин с выбором порядка сортировки.
 
-    Подходящие по сложности викторины идут выше с ``recommended=true``,
-    остальные — ниже с ``recommended=false``.
+    Режимы ``sort``:
+
+    - ``easy_to_hard`` (по умолчанию) — от лёгких к сложным;
+    - ``hard_to_easy`` — от сложных к лёгким;
+    - ``level_first`` — сначала викторины, равные уровню пользователя
+      (``recommended=true``).
+
+    Независимо от режима поле ``recommended`` показывает, подходит ли
+    викторина под текущий уровень. Внутри группы сверху оказываются
+    самые популярные (по числу прохождений ``plays``), затем свежие.
+
+    ``limit`` и ``offset`` обеспечивают постраничную выдачу для
+    бесконечной прокрутки: фронтенд запрашивает по 20 штук.
     """
+    if sort not in SORT_OPTIONS:
+        sort = SORT_EASY_TO_HARD
+
     level = models.get_level(USER_ID)
     target = models.level_to_difficulty(level)
 
@@ -105,9 +132,23 @@ def list_quizzes() -> list[dict]:
     for quiz in quizzes:
         quiz["recommended"] = quiz["difficulty"] == target
 
-    # Сначала свежие, затем стабильная сортировка: рекомендованные вверх.
-    quizzes.sort(key=lambda q: q["created_at"], reverse=True)
-    quizzes.sort(key=lambda q: q["recommended"], reverse=True)
+    # Сначала популярные и свежие (вторичный ключ), затем стабильная
+    # сортировка по основному критерию выбранного режима.
+    quizzes.sort(key=lambda q: (q["plays"], q["created_at"]), reverse=True)
+    if sort == SORT_HARD_TO_EASY:
+        quizzes.sort(
+            key=lambda q: DIFFICULTY_ORDER.get(q["difficulty"], 1),
+            reverse=True,
+        )
+    elif sort == SORT_LEVEL_FIRST:
+        quizzes.sort(key=lambda q: q["recommended"], reverse=True)
+    else:  # SORT_EASY_TO_HARD
+        quizzes.sort(key=lambda q: DIFFICULTY_ORDER.get(q["difficulty"], 1))
+
+    if offset > 0:
+        quizzes = quizzes[offset:]
+    if limit is not None:
+        quizzes = quizzes[:limit]
 
     return [
         {
@@ -117,6 +158,7 @@ def list_quizzes() -> list[dict]:
             "title": quiz["title"],
             "recommended": quiz["recommended"],
             "question_count": quiz["question_count"],
+            "plays": quiz["plays"],
             "created_at": quiz["created_at"],
         }
         for quiz in quizzes
@@ -158,10 +200,24 @@ def submit_quiz(quiz_id: int, payload: SubmitRequest) -> dict:
 
     total = len(questions)
     correct = 0
+    review: list[dict] = []
     for question in questions:
         selected = answers_map.get(question["id"])
-        if selected is not None and int(selected) == question["correct"]:
+        selected_index = int(selected) if selected is not None else -1
+        is_correct = selected_index == question["correct"]
+        if is_correct:
             correct += 1
+        review.append(
+            {
+                "question_id": question["id"],
+                "question": question["question"],
+                "options": question["options"],
+                "correct": question["correct"],
+                "selected": selected_index,
+                "is_correct": is_correct,
+                "explanation": question.get("explanation") or "",
+            }
+        )
 
     percent = round(correct / total * 100, 1)
     rate = correct / total
@@ -191,6 +247,7 @@ def submit_quiz(quiz_id: int, payload: SubmitRequest) -> dict:
         "old_level": old_level,
         "new_level": new_level,
         "changes": changes,
+        "review": review,
     }
 
 
